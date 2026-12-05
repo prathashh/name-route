@@ -2,16 +2,20 @@ import { createPublicClient, http } from 'viem';
 import { sepolia } from 'viem/chains';
 import { normalize } from 'viem/ens';
 
-const client = createPublicClient({
-  chain: sepolia,
-  transport: http(process.env.SEPOLIA_RPC_URL),
-});
+function getClient() {
+  const rpcUrl = process.env.SEPOLIA_RPC_URL?.trim();
+  return createPublicClient({
+    chain: sepolia,
+    transport: http(rpcUrl || undefined, { timeout: 12_000, retryCount: 1 }),
+  });
+}
 
 export async function resolveAgentFromENS(ensName) {
   const rawName = String(ensName || '').trim().toLowerCase();
 
   try {
     const name = normalize(rawName);
+    const client = getClient();
 
     const [context, endpoint, avatar] = await Promise.all([
       client.getEnsText({ name, key: 'agent-context' }).catch(() => null),

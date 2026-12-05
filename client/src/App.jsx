@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 
 const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:4000').replace(/\/$/, '');
+const PRODUCTION_POINTS_AT_LOCAL =
+  import.meta.env.PROD && /localhost|127\.0\.0\.1/.test(API_URL);
 const STORAGE_KEY = 'nameroute_ens_agents_v1';
 
 const QUICK_PROMPTS = [
@@ -113,7 +115,21 @@ export default function App() {
         body: JSON.stringify({ prompt, ensNames }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Routing failed');
+      if (!res.ok) {
+        const missing = Array.isArray(data.resolvedAgents)
+          ? data.resolvedAgents
+              .map((agent) => {
+                const gaps = [
+                  !agent.context ? 'agent-context' : null,
+                  !agent.endpoint ? 'agent-endpoint[a2a]' : null,
+                ].filter(Boolean);
+                return gaps.length ? `${agent.ensName} missing ${gaps.join(' and ')}` : null;
+              })
+              .filter(Boolean)
+              .join('; ')
+          : '';
+        throw new Error([data.error || 'Routing failed', missing].filter(Boolean).join(' — '));
+      }
       setRouteResult(data);
       if (data.trace?.selectedAgent) {
         setSelectedInspector(data.trace.selectedAgent);
@@ -157,6 +173,13 @@ export default function App() {
         </div>
       </header>
 
+      {PRODUCTION_POINTS_AT_LOCAL && (
+        <div className="mx-6 mt-4 p-3 rounded-lg bg-amber-950/60 border border-amber-700/60 text-amber-100 text-sm">
+          This production build is still calling {API_URL}. Set VITE_API_URL to the deployed API
+          (no trailing slash) and redeploy the client.
+        </div>
+      )}
+
       {error && (
         <div className="mx-6 mt-4 p-3 rounded-lg bg-red-950/60 border border-red-700/60 text-red-200 text-sm">
           {error}
@@ -193,6 +216,11 @@ export default function App() {
           </form>
 
           <div className="space-y-3 overflow-y-auto max-h-[65vh] pr-1">
+            {!loadingDirectory && agents.length === 0 && (
+              <p className="text-xs text-slate-400">
+                No agents yet. Add a Sepolia .eth name, or set DEFAULT_AGENTS on the API and refresh.
+              </p>
+            )}
             {agents.map((agent) => {
               const isReady = Boolean(agent.context && agent.endpoint);
               const isSelected = selectedInspector?.ensName === agent.ensName;
