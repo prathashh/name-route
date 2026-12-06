@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
+import dns from 'node:dns/promises';
+import net, { isIP } from 'node:net';
 import { resolveAgentFromENS } from './ens.js';
 import { routePromptToAgent } from './router.js';
 import specialistAgentsRouter, { runAgent } from './agents.js';
@@ -17,25 +19,16 @@ const LOCAL_AGENT_PATHS = {
   '/agents/sql': 'sql',
 };
 
-app.get('/', (req, res) => {
-  res.json({ name: 'NameRoute API', status: 'running', health: '/api/health' });
-});
-
-app.get('/api/health', (req, res) => {
-  res.json({
-    status: 'ok',
-    runtime: 'vercel-express',
-    defaultAgentsSource: (process.env.DEFAULT_AGENTS || '').trim() ? 'env' : 'fallback',
-    defaultAgents: configuredNames(),
-  });
-});
-
 // Used only when the DEFAULT_AGENTS env var is missing or empty.
 const FALLBACK_AGENTS = [
   'code.nameroute.eth',
   'docs.nameroute.eth',
   'sql.nameroute.eth',
 ];
+
+// Hosts that count as "this API" (built-in agents run in-process instead of over HTTP).
+// Set PUBLIC_API_HOST in Vercel if you ever move the API to another domain.
+const DEFAULT_PUBLIC_API_HOST = 'name-route-api.vercel.app';
 
 function configuredNames() {
   const fromEnv = (process.env.DEFAULT_AGENTS || '')
@@ -47,7 +40,8 @@ function configuredNames() {
 
 function namesFromBody(value) {
   if (!Array.isArray(value)) return [];
-  return value.map((name) => String(name || '').trim()).filter(Boolean).slice(0, 12);
+  const cleaned = value.map((name) => String(name || '').trim().toLowerCase()).filter(Boolean);
+  return [...new Set(cleaned)].slice(0, 12);
 }
 
 function resolveNames(value) {
@@ -55,86 +49,134 @@ function resolveNames(value) {
   return fromBody.length > 0 ? fromBody : configuredNames();
 }
 
-function isBlockedTarget(hostname) {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    host === '0.0.0.0' ||
-    host === '::1' ||
-    host === 'metadata.google.internal'
-  ) {
-    return true;
+app.get('/', (req, res) => {
+  res.json({ name: 'NameRoute API', status: 'running', health: '/api/health' });
+});
+
+app.get('/api/health', (req, res) => {
+  res.json({
+    status: 'ok',
+    runtime: process.env.VERCEL ? 'vercel-express' : 'local',
+    defaultAgentsSource: (process.env.DEFAULT_AGENTS || '').trim() ? 'env' : 'fallback',
+    defaultAgents: configuredNames(),
+  });
+});
+
+// ---------- Safe calling of agent endpoints ----------
+
+const httpError = (status, message) => Object.assign(new Error(message), { status });
+
+function isPrivateAddress(addr) {
+  if (isIP(addr) === 4) {
+    const [a, b] = addr.split('.').map(Number);
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      a >= 224
+    );
   }
-
-  const match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (!match) return false;
-
-  const a = Number(match[1]);
-  const b = Number(match[2]);
-  if ([a, b, Number(match[3]), Number(match[4])].some((part) => part > 255)) return true;
-  if (a === 10 || a === 127 || a === 0) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
+  const v6 = addr.toLowerCase();
+  if (v6 === '::1' || v6 === '::') return true;
+  if (v6.startsWith('fc') || v6.startsWith('fd')) return true;
+  if (/^fe[89ab]/.test(v6)) return true;
+  if (v6.startsWith('::ffff:')) return true;
   return false;
 }
 
-function requestHosts(req) {
-  const forwarded = req.headers['x-forwarded-host'];
-  const rawForwarded = Array.isArray(forwarded) ? forwarded[0] : forwarded;
-  const fromEnv = [
+async function assertPublicHost(hostname) {
+  const host = hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
+  let addrs;
+  try {
+    addrs = net.isIP(host) ? [{ address: host }] : await dns.lookup(host, { all: true });
+  } catch {
+    throw httpError(502, `Could not resolve agent host "${host}".`);
+  }
+  if (addrs.length === 0 || addrs.some(({ address }) => isPrivateAddress(address))) {
+    throw httpError(502, 'Agent endpoint host is not allowed.');
+  }
+}
+
+async function readCapped(res, maxBytes = 256 * 1024) {
+  const reader = res.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > maxBytes) {
+      await reader.cancel();
+      throw httpError(502, 'Specialist response too large.');
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+function trustedHosts() {
+  const hosts = [
+    process.env.PUBLIC_API_HOST || DEFAULT_PUBLIC_API_HOST,
     process.env.VERCEL_URL,
     process.env.VERCEL_PROJECT_PRODUCTION_URL,
     process.env.VERCEL_BRANCH_URL,
   ];
-
-  return [rawForwarded, req.headers.host, ...fromEnv]
-    .filter(Boolean)
-    .map((host) => String(host).split(',')[0].trim().toLowerCase().replace(/^https?:\/\//, ''));
+  if (!process.env.VERCEL) {
+    const port = process.env.PORT || 4000;
+    hosts.push(`localhost:${port}`, `127.0.0.1:${port}`);
+  }
+  return new Set(
+    hosts.filter(Boolean).map((h) => h.toLowerCase().replace(/^https?:\/\//, '').replace(/\/$/, ''))
+  );
 }
 
-async function callChosenAgent(endpoint, prompt, req) {
+// Returns { data, executedVia } where executedVia is 'in-process' or 'http'.
+async function callChosenAgent(endpoint, prompt) {
   let url;
   try {
     url = new URL(endpoint);
   } catch {
-    const error = new Error(`Agent endpoint is not a valid URL: ${endpoint}`);
-    error.status = 502;
-    throw error;
+    throw httpError(502, 'Agent endpoint is not a valid URL.');
   }
 
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    const error = new Error('Agent endpoint must be an http or https URL.');
-    error.status = 502;
-    throw error;
+  const allowedProtocols = process.env.VERCEL ? ['https:'] : ['https:', 'http:'];
+  if (!allowedProtocols.includes(url.protocol)) {
+    throw httpError(502, 'Agent endpoint must be an https URL.');
   }
 
   const kind = LOCAL_AGENT_PATHS[url.pathname.replace(/\/$/, '') || '/'];
-  const hosts = new Set(requestHosts(req));
-  const sameDeployment = hosts.has(url.host.toLowerCase()) || hosts.has(url.hostname.toLowerCase());
-
-  if (!sameDeployment && isBlockedTarget(url.hostname)) {
-    const error = new Error('Agent endpoint host is not allowed.');
-    error.status = 502;
-    throw error;
-  }
 
   // ENS records for the built-in specialists point at this API. Calling that URL
   // over HTTP deadlocks a Vercel function (and fails deployment protection).
   // Run the handler directly and still report the on-chain URL in the trace.
-  if (kind && sameDeployment) {
-    return runAgent(kind, prompt);
+  if (trustedHosts().has(url.host.toLowerCase())) {
+    if (!kind) {
+      throw httpError(502, 'Endpoint points at this API but not at a built-in specialist.');
+    }
+    return { data: await runAgent(kind, prompt), executedVia: 'in-process' };
   }
 
-  const agentRes = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt }),
-    signal: AbortSignal.timeout(45_000),
-  });
+  await assertPublicHost(url.hostname);
 
-  const rawBody = await agentRes.text();
+  let agentRes;
+  try {
+    agentRes = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(25_000),
+    });
+  } catch {
+    throw httpError(502, 'Could not reach the specialist agent (network error, timeout or redirect).');
+  }
+
+  const rawBody = await readCapped(agentRes);
   let agentData;
   try {
     agentData = rawBody ? JSON.parse(rawBody) : {};
@@ -143,15 +185,15 @@ async function callChosenAgent(endpoint, prompt, req) {
   }
 
   if (!agentRes.ok) {
-    const error = new Error(
-      agentData.error || `Specialist agent at ${endpoint} returned HTTP ${agentRes.status}`
+    throw httpError(
+      502,
+      String(agentData.error || `Specialist agent returned HTTP ${agentRes.status}`).slice(0, 300)
     );
-    error.status = 502;
-    throw error;
   }
-
-  return agentData;
+  return { data: agentData, executedVia: 'http' };
 }
+
+// ---------- API routes ----------
 
 app.post('/api/resolve', async (req, res) => {
   try {
@@ -185,7 +227,9 @@ app.post('/api/route', async (req, res) => {
       });
     }
 
+    const tEns = Date.now();
     const resolvedAgents = await Promise.all(names.map(resolveAgentFromENS));
+    const ensMs = Date.now() - tEns;
     const validAgents = resolvedAgents.filter((agent) => agent.context && agent.endpoint);
 
     if (validAgents.length === 0) {
@@ -195,10 +239,20 @@ app.post('/api/route', async (req, res) => {
       });
     }
 
+    const tRouter = Date.now();
     const decision = await routePromptToAgent(prompt, validAgents);
+    const routerMs = Date.now() - tRouter;
     const selectedName = String(decision.selectedEnsName || '').trim().toLowerCase();
     const chosen = validAgents.find((agent) => agent.ensName === selectedName) || validAgents[0];
-    const agentData = await callChosenAgent(chosen.endpoint, prompt, req);
+
+    const tAgent = Date.now();
+    const { data: agentData, executedVia } = await callChosenAgent(chosen.endpoint, prompt);
+    const agentMs = Date.now() - tAgent;
+
+    const answer =
+      typeof agentData.answer === 'string' && agentData.answer.trim()
+        ? agentData.answer
+        : JSON.stringify(agentData, null, 2);
 
     res.json({
       trace: {
@@ -206,8 +260,10 @@ app.post('/api/route', async (req, res) => {
         selectedAgent: chosen,
         reason: decision.reason,
         calledEndpoint: chosen.endpoint,
+        executedVia,
+        timings: { ensMs, routerMs, agentMs },
       },
-      answer: agentData.answer || JSON.stringify(agentData),
+      answer,
     });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });

@@ -2,12 +2,17 @@ import { createPublicClient, http } from 'viem';
 import { sepolia } from 'viem/chains';
 import { normalize } from 'viem/ens';
 
+let cachedClient = null;
+
 function getClient() {
-  const rpcUrl = process.env.SEPOLIA_RPC_URL?.trim();
-  return createPublicClient({
-    chain: sepolia,
-    transport: http(rpcUrl || undefined, { timeout: 12_000, retryCount: 1 }),
-  });
+  if (!cachedClient) {
+    const rpcUrl = process.env.SEPOLIA_RPC_URL?.trim();
+    cachedClient = createPublicClient({
+      chain: sepolia,
+      transport: http(rpcUrl || undefined, { timeout: 8_000, retryCount: 1 }),
+    });
+  }
+  return cachedClient;
 }
 
 export async function resolveAgentFromENS(ensName) {
@@ -17,10 +22,19 @@ export async function resolveAgentFromENS(ensName) {
     const name = normalize(rawName);
     const client = getClient();
 
+    // A lookup that throws (RPC down, rate limit, timeout) is recorded here instead of
+    // being silently treated as "record not set".
+    const failures = [];
+    const read = (key) =>
+      client.getEnsText({ name, key }).catch((e) => {
+        failures.push(`${key}: ${e.shortMessage || e.message}`);
+        return null;
+      });
+
     const [context, endpoint, avatar] = await Promise.all([
-      client.getEnsText({ name, key: 'agent-context' }).catch(() => null),
-      client.getEnsText({ name, key: 'agent-endpoint[a2a]' }).catch(() => null),
-      client.getEnsText({ name, key: 'avatar' }).catch(() => null),
+      read('agent-context'),
+      read('agent-endpoint[a2a]'),
+      read('avatar'),
     ]);
 
     return {
@@ -30,7 +44,7 @@ export async function resolveAgentFromENS(ensName) {
       avatar: avatar || null,
       explorerUrl: `https://sepolia.app.ens.domains/${name}`,
       resolvedAt: new Date().toISOString(),
-      error: null,
+      error: failures.length ? `Lookup failed: ${failures.join('; ')}` : null,
     };
   } catch (err) {
     return {
