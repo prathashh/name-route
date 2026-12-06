@@ -22,14 +22,19 @@ app.get('/', (req, res) => {
 });
 
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', runtime: 'vercel-express' });
+  res.json({
+    status: 'ok',
+    runtime: 'vercel-express',
+    defaultAgentsSource: (process.env.DEFAULT_AGENTS || '').trim() ? 'env' : 'fallback',
+    defaultAgents: configuredNames(),
+  });
 });
 
 // Used only when the DEFAULT_AGENTS env var is missing or empty.
 const FALLBACK_AGENTS = [
-  'agent-code.yourname.eth',
-  'agent-docs.yourname.eth',
-  'agent-sql.yourname.eth',
+  'code.nameroute.eth',
+  'docs.nameroute.eth',
+  'sql.nameroute.eth',
 ];
 
 function configuredNames() {
