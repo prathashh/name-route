@@ -25,11 +25,19 @@ app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', runtime: 'vercel-express' });
 });
 
+// Used only when the DEFAULT_AGENTS env var is missing or empty.
+const FALLBACK_AGENTS = [
+  'agent-code.yourname.eth',
+  'agent-docs.yourname.eth',
+  'agent-sql.yourname.eth',
+];
+
 function configuredNames() {
-  return (process.env.DEFAULT_AGENTS || '')
+  const fromEnv = (process.env.DEFAULT_AGENTS || '')
     .split(',')
-    .map((name) => name.trim())
+    .map((name) => name.trim().toLowerCase())
     .filter(Boolean);
+  return fromEnv.length > 0 ? fromEnv : FALLBACK_AGENTS;
 }
 
 function namesFromBody(value) {
