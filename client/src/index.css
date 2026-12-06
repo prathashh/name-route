@@ -1,34 +1,27 @@
-:root {
-  font-family: 'Inter', system-ui, 'Segoe UI', Roboto, sans-serif;
-  color-scheme: dark;
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+@import "tailwindcss";
+@import "highlight.js/styles/github-dark.css";
+@plugin "@tailwindcss/typography";
+
+/* Agent response (Markdown) */
+.md-response {
+  font-size: 15px;
 }
 
-body {
-  min-width: 320px;
-  min-height: 100vh;
-  margin: 0;
-  background: #0a0a0a;
+/* Inline code: subtle chip, no backticks */
+.md-response :not(pre) > code {
+  background: #171717;
+  border-radius: 0.25rem;
+  padding: 0.15em 0.4em;
+  font-weight: 400;
+  font-size: 0.875em;
+}
+.md-response :not(pre) > code::before,
+.md-response :not(pre) > code::after {
+  content: none;
 }
 
-#root {
-  min-height: 100vh;
-}
-
-::selection {
-  background: #e5e5e5;
-  color: #0a0a0a;
-}
-
-details > summary::-webkit-details-marker {
-  display: none;
-}
-
-/* Quiet, thin scrollbars */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: #262626 transparent;
+/* Block code: let the CodeBlock wrapper own the surface */
+.md-response pre code.hljs {
+  background: transparent;
+  padding: 0;
 }

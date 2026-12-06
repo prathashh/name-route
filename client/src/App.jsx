@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import rehypeHighlight from 'rehype-highlight';
 
 const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:4000').replace(/\/$/, '');
 const PRODUCTION_POINTS_AT_LOCAL =
@@ -19,6 +22,60 @@ const QUICK_PROMPTS = [
     text: 'Write an optimized PostgreSQL query to find the top 5 customers by total order value in the last 30 days, excluding refunded orders.',
   },
 ];
+
+function nodeText(node) {
+  if (typeof node === 'string') return node;
+  if (Array.isArray(node)) return node.map(nodeText).join('');
+  if (node?.props?.children) return nodeText(node.props.children);
+  return '';
+}
+
+function CodeBlock({ children }) {
+  const [copied, setCopied] = useState(false);
+  const lang = /language-([\w-]+)/.exec(children?.props?.className || '')?.[1];
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(nodeText(children?.props?.children).replace(/\n$/, ''));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* clipboard unavailable */
+    }
+  }
+
+  return (
+    <div className="not-prose my-5 overflow-hidden rounded-lg border border-neutral-800 bg-[#0d0d0d]">
+      <div className="flex items-center justify-between border-b border-neutral-900 px-4 py-2">
+        <span className="font-mono text-[11px] uppercase tracking-wider text-neutral-600">
+          {lang || 'code'}
+        </span>
+        <button
+          type="button"
+          onClick={copy}
+          className="cursor-pointer text-xs text-neutral-500 transition-colors hover:text-neutral-100"
+        >
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+      </div>
+      <pre className="m-0 overflow-x-auto p-4 font-mono text-[13px] leading-6">{children}</pre>
+    </div>
+  );
+}
+
+const MARKDOWN_COMPONENTS = {
+  pre: CodeBlock,
+  table: ({ children }) => (
+    <div className="overflow-x-auto">
+      <table>{children}</table>
+    </div>
+  ),
+  a: ({ children, ...props }) => (
+    <a {...props} target="_blank" rel="noreferrer">
+      {children}
+    </a>
+  ),
+};
 
 const labelClass = 'text-[11px] uppercase tracking-[0.14em] text-neutral-500';
 const blockClass = 'rounded-xl border border-neutral-900 p-5';
@@ -338,8 +395,14 @@ export default function App() {
                 {/* Answer */}
                 <div>
                   <h3 className={labelClass}>Response</h3>
-                  <div className="mt-4 whitespace-pre-wrap text-[15px] leading-7 text-neutral-100">
-                    {routeResult.answer}
+                  <div className="md-response prose prose-invert prose-neutral mt-4 max-w-none prose-headings:font-medium prose-headings:tracking-tight prose-a:text-neutral-100 prose-a:underline-offset-4 prose-strong:text-neutral-50 prose-hr:border-neutral-900">
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      rehypePlugins={[rehypeHighlight]}
+                      components={MARKDOWN_COMPONENTS}
+                    >
+                      {routeResult.answer}
+                    </ReactMarkdown>
                   </div>
                 </div>
               </div>
