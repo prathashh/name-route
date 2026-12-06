@@ -5,7 +5,7 @@ import dns from 'node:dns/promises';
 import net, { isIP } from 'node:net';
 import { resolveAgentFromENS } from './ens.js';
 import { routePromptToAgent } from './router.js';
-import specialistAgentsRouter, { runAgent } from './agents.js';
+import specialistAgentsRouter, { runAgent, runCustomAgent } from './agents.js';
 
 const app = express();
 app.use(cors());
@@ -135,8 +135,9 @@ function trustedHosts() {
   );
 }
 
-// Returns { data, executedVia } where executedVia is 'in-process' or 'http'.
-async function callChosenAgent(endpoint, prompt) {
+// Returns { data, executedVia } where executedVia is 'in-process', 'in-process-custom' or 'http'.
+// `agent` is the resolved ENS agent ({ ensName, context, endpoint, ... }).
+async function callChosenAgent(endpoint, prompt, agent) {
   let url;
   try {
     url = new URL(endpoint);
@@ -151,14 +152,20 @@ async function callChosenAgent(endpoint, prompt) {
 
   const kind = LOCAL_AGENT_PATHS[url.pathname.replace(/\/$/, '') || '/'];
 
-  // ENS records for the built-in specialists point at this API. Calling that URL
+  // ENS records for agents hosted on this API point at this API. Calling that URL
   // over HTTP deadlocks a Vercel function (and fails deployment protection).
   // Run the handler directly and still report the on-chain URL in the trace.
   if (trustedHosts().has(url.host.toLowerCase())) {
-    if (!kind) {
-      throw httpError(502, 'Endpoint points at this API but not at a built-in specialist.');
+    if (kind) {
+      // Built-in specialist with its own dedicated prompt.
+      return { data: await runAgent(kind, prompt), executedVia: 'in-process' };
     }
-    return { data: await runAgent(kind, prompt), executedVia: 'in-process' };
+    // Any other path on this API: run a generic agent whose role comes from the
+    // ENS agent-context record, so new agents work without a code change.
+    return {
+      data: await runCustomAgent(agent.ensName, agent.context, prompt),
+      executedVia: 'in-process-custom',
+    };
   }
 
   await assertPublicHost(url.hostname);
@@ -246,7 +253,7 @@ app.post('/api/route', async (req, res) => {
     const chosen = validAgents.find((agent) => agent.ensName === selectedName) || validAgents[0];
 
     const tAgent = Date.now();
-    const { data: agentData, executedVia } = await callChosenAgent(chosen.endpoint, prompt);
+    const { data: agentData, executedVia } = await callChosenAgent(chosen.endpoint, prompt, chosen);
     const agentMs = Date.now() - tAgent;
 
     const answer =
