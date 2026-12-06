@@ -153,7 +153,7 @@ export default function App() {
         {/* Header */}
         <header className="flex flex-wrap items-end justify-between gap-4 pb-8 border-b border-neutral-900">
           <div>
-            <h1 className="text-lg font-medium tracking-tight text-neutral-50">NameRoute</h1>
+            <h1 className="text-lg font-medium tracking-tight text-neutral-50">🧭 NameRoute</h1>
             <p className="mt-1 text-sm text-neutral-500">
               Route a task to the right AI agent, resolved live from ENS on Sepolia.
             </p>
