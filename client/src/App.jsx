@@ -21,6 +21,7 @@ const QUICK_PROMPTS = [
 ];
 
 const labelClass = 'text-[11px] uppercase tracking-[0.14em] text-neutral-500';
+const blockClass = 'rounded-xl border border-neutral-900 p-5';
 const linkButton =
   'text-xs text-neutral-500 hover:text-neutral-100 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default';
 
@@ -147,7 +148,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-neutral-950 text-neutral-200 antialiased">
-      <div className="mx-auto max-w-6xl px-6 py-10 lg:py-14">
+      <div className="mx-auto max-w-7xl px-6 py-10 lg:py-14">
         {/* Header */}
         <header className="flex flex-wrap items-end justify-between gap-4 pb-8 border-b border-neutral-900">
           <div>
@@ -181,11 +182,11 @@ export default function App() {
           <p className="mt-6 border-l border-red-500/60 pl-3 text-sm text-red-300/90">{error}</p>
         )}
 
-        <main className="mt-10 grid grid-cols-1 gap-12 lg:grid-cols-[300px_1fr] lg:gap-16">
+        <main className="mt-8 grid grid-cols-1 gap-4 lg:grid-cols-12">
           {/* Agents */}
-          <aside>
+          <aside className={`lg:col-span-4 ${blockClass}`}>
             <div className="flex items-baseline justify-between">
-              <h2 className={labelClass}>Agents</h2>
+              <h2 className={labelClass}>1 · Agents</h2>
               <span className="text-xs text-neutral-600">{agents.length}</span>
             </div>
 
@@ -267,8 +268,8 @@ export default function App() {
           </aside>
 
           {/* Router */}
-          <section className="min-w-0">
-            <h2 className={labelClass}>Task</h2>
+          <section className={`lg:col-span-5 min-w-0 ${blockClass}`}>
+            <h2 className={labelClass}>2 · Task</h2>
 
             <form onSubmit={handleRouteTask} className="mt-4">
               <textarea
@@ -344,20 +345,20 @@ export default function App() {
               </div>
             )}
 
-            {/* Inspector */}
-            {selectedInspector && (
-              <details className="group mt-12 border-t border-neutral-900 pt-5">
-                <summary className="flex cursor-pointer list-none items-center justify-between text-sm text-neutral-500 hover:text-neutral-200 transition-colors">
-                  <span>
-                    Raw record{' '}
-                    <span className="font-mono text-neutral-600">· {selectedInspector.ensName}</span>
-                  </span>
-                  <span className="text-xs transition-transform group-open:rotate-90">›</span>
-                </summary>
-                <pre className="mt-4 max-h-96 overflow-auto whitespace-pre-wrap break-all font-mono text-xs leading-relaxed text-neutral-400">
-                  {JSON.stringify(selectedInspector, null, 2)}
-                </pre>
-              </details>
+          </section>
+
+          {/* Inspector */}
+          <section className={`lg:col-span-3 min-w-0 ${blockClass}`}>
+            <h2 className={labelClass}>3 · Inspector</h2>
+            <p className="mt-2 text-xs text-neutral-600">
+              Select an agent to view its live on-chain record.
+            </p>
+            {selectedInspector ? (
+              <pre className="mt-4 max-h-[70vh] overflow-auto whitespace-pre-wrap break-all font-mono text-xs leading-relaxed text-neutral-400">
+                {JSON.stringify(selectedInspector, null, 2)}
+              </pre>
+            ) : (
+              <p className="mt-4 text-sm text-neutral-600">No agent selected.</p>
             )}
           </section>
         </main>
