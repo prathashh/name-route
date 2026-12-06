@@ -1,2 +1,45 @@
-
 @import "tailwindcss";
+@import "highlight.js/styles/github-dark.css";
+@plugin "@tailwindcss/typography";
+
+/* Agent response (Markdown) */
+.md-response {
+  font-size: 15px;
+}
+
+/* Inline code: subtle chip, no backticks */
+.md-response :not(pre) > code {
+  background: #171717;
+  border-radius: 0.25rem;
+  padding: 0.15em 0.4em;
+  font-weight: 400;
+  font-size: 0.875em;
+}
+.md-response :not(pre) > code::before,
+.md-response :not(pre) > code::after {
+  content: none;
+}
+
+/* Streaming caret at the end of an open code block */
+.stream-caret {
+  display: inline-block;
+  width: 0.55em;
+  height: 1.1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: #d4d4d4;
+  border-radius: 1px;
+  animation: stream-caret-blink 1s steps(1) infinite;
+}
+
+@keyframes stream-caret-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stream-caret {
+    animation: none;
+  }
+}
