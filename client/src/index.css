@@ -1,5 +1,5 @@
 :root {
-  font-family: system-ui, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'Inter', system-ui, 'Segoe UI', Roboto, sans-serif;
   color-scheme: dark;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -11,8 +11,24 @@ body {
   min-width: 320px;
   min-height: 100vh;
   margin: 0;
+  background: #0a0a0a;
 }
 
 #root {
   min-height: 100vh;
+}
+
+::selection {
+  background: #e5e5e5;
+  color: #0a0a0a;
+}
+
+details > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* Quiet, thin scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #262626 transparent;
 }
