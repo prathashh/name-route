@@ -8,7 +8,7 @@ function getClient() {
   if (!cachedClient) {
     const rpcUrl = process.env.SEPOLIA_RPC_URL?.trim();
     cachedClient = createPublicClient({
-      chain: sepolia,
+      chain: { ...sepolia, contracts: { ...sepolia.contracts, ensUniversalResolver: { address: '0x24e1d8e068620b647ca097f961a61055f4f42d72' } } },
       transport: http(rpcUrl || undefined, { timeout: 8_000, retryCount: 1 }),
     });
   }
